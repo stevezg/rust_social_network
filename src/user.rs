@@ -8,6 +8,7 @@
 //! the symmetric operations.
 
 use std::fmt;
+use std::iter::Peekable;
 
 use crate::bag::Bag;
 use crate::linked_list;
@@ -150,6 +151,9 @@ impl User {
     /// <requester name> ×n
     /// <wall, see Wall::to_formatted_string>
     /// ```
+    ///
+    /// The `FRIENDS` and `REQUESTS` sections were added in HW6; files
+    /// written by the HW3 version omit them, and `parse` accepts that.
     pub fn to_formatted_string(&self) -> String {
         let mut out = format!(
             "USER\n{}\n{}\n{}\n",
@@ -162,11 +166,11 @@ impl User {
     }
 
     pub fn from_formatted_string(s: &str) -> Result<Self, ParseError> {
-        Self::parse(&mut s.lines())
+        Self::parse(&mut s.lines().peekable())
     }
 
     pub(crate) fn parse<'a>(
-        lines: &mut impl Iterator<Item = &'a str>,
+        lines: &mut Peekable<impl Iterator<Item = &'a str>>,
     ) -> Result<Self, ParseError> {
         let header = next_line(lines, "USER header")?;
         if header.trim() != "USER" {
@@ -198,11 +202,16 @@ fn write_names(out: &mut String, tag: &str, names: &Bag<String>) {
     }
 }
 
-/// Inverse of `write_names`.
+/// Inverse of `write_names`. If the section is absent (an HW3-era file),
+/// consumes nothing and returns an empty bag.
 fn read_names<'a>(
-    lines: &mut impl Iterator<Item = &'a str>,
+    lines: &mut Peekable<impl Iterator<Item = &'a str>>,
     tag: &str,
 ) -> Result<Bag<String>, ParseError> {
+    match lines.peek() {
+        Some(line) if line.starts_with(tag) => {}
+        _ => return Ok(Bag::new()),
+    }
     let header = next_line(lines, &format!("{tag} header"))?;
     let count: usize = header
         .strip_prefix(tag)
@@ -286,6 +295,16 @@ mod tests {
         assert_eq!(u.pending_count(), 1);
         assert!(u.remove_request("c"));
         assert!(!u.remove_request("c"));
+    }
+
+    #[test]
+    fn reads_hw3_format_without_friend_sections() {
+        let old = "USER\nalice\nhunter2\nUSC\nPOSTS 1\nalice\nhello\n";
+        let u = User::from_formatted_string(old).unwrap();
+        assert_eq!(u.name(), "alice");
+        assert_eq!(u.friend_count(), 0);
+        assert_eq!(u.pending_count(), 0);
+        assert_eq!(u.wall().post(0).unwrap().text(), "hello");
     }
 
     #[test]

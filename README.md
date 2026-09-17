@@ -92,4 +92,5 @@ first post
 ```
 
 Posts are stored newest-first. Files from the HW3 version (without the
-`FRIENDS`/`REQUESTS` sections) are not readable by this version.
+`FRIENDS`/`REQUESTS` sections) still load; they are upgraded to the new
+format on the next save.

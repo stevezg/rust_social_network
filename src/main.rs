@@ -4,9 +4,11 @@
 
 use std::io::{self, BufRead, Write};
 
-use social_network::{List, PostId, User, UserList, WallOrder};
+use social_network::user::{normalize_username, valid_username};
+use social_network::{List, PostId, User, UserList, WallOrder, WallPost};
 
 const DEFAULT_DATA_FILE: &str = "users.txt";
+const SUGGESTION_LIMIT: usize = 10;
 
 fn main() {
     let path = std::env::args()
@@ -49,13 +51,14 @@ fn main_menu(input: &mut Input, users: &mut UserList, path: &str) {
 }
 
 fn log_in(input: &mut Input, users: &mut UserList, path: &str) {
-    let Some(name) = input.nonempty("Name: ") else { return };
+    let Some(username) = input.nonempty("Username: ") else { return };
+    let username = normalize_username(&username);
     let Some(password) = input.nonempty("Password: ") else { return };
 
     // Deliberately the same message for "no such user" and "wrong
-    // password" so the login prompt doesn't leak which names exist.
-    let Some(user) = users.authenticate(&name, &password) else {
-        println!("Invalid name or password.");
+    // password" so the login prompt doesn't leak which usernames exist.
+    let Some(user) = users.authenticate(&username, &password) else {
+        println!("Invalid username or password.");
         return;
     };
 
@@ -65,31 +68,40 @@ fn log_in(input: &mut Input, users: &mut UserList, path: &str) {
         println!("You have {pending} pending friend request(s).");
     }
 
-    // The session is keyed by name rather than holding a `&mut User`,
-    // because friend operations need the whole list (see `Session`).
-    Session { input, users, me: name }.run();
+    // The session is keyed by username rather than holding a `&mut User`,
+    // because most operations need the whole list (see `Session`).
+    Session { input, users, me: username }.run();
 
     // "When a user logs out, all the changes should be stored in the file."
     save(users, path);
 }
 
 fn create_user(input: &mut Input, users: &mut UserList, path: &str) {
-    let Some(name) = input.nonempty("Choose a user name: ") else { return };
-    if users.find_user(&name).is_some() {
-        println!("Sorry, the name {name:?} is already taken.");
-        return;
-    }
+    let username = loop {
+        let Some(raw) = input.nonempty("Choose a username (letters, digits, . _ -): ") else {
+            return;
+        };
+        let candidate = normalize_username(&raw);
+        if !valid_username(&candidate) {
+            println!("Usernames are 1–32 characters: letters, digits, '.', '_' or '-'.");
+        } else if users.find_user(&candidate).is_some() {
+            println!("Sorry, @{candidate} is already taken.");
+        } else {
+            break candidate;
+        }
+    };
+    let Some(name) = input.nonempty("Your name: ") else { return };
     let Some(password) = input.nonempty("Choose a password: ") else { return };
     let Some(university) = input.nonempty("University: ") else { return };
 
-    match users.add_user(User::new(name, password, university)) {
+    match users.add_user(User::new(username, name, &password, university)) {
         Ok(()) => {
             println!("User created.");
             save(users, path);
         }
-        // Can't happen: we checked the name above and nothing ran in
+        // Can't happen: we checked the username above and nothing ran in
         // between. Handle it anyway rather than unwrap.
-        Err(rejected) => println!("Could not create {:?}: name taken.", rejected.name()),
+        Err(rejected) => println!("Could not create @{}: taken.", rejected.username()),
     }
 }
 
@@ -105,10 +117,10 @@ fn save(users: &UserList, path: &str) {
 // ---------------------------------------------------------------------------
 
 /// Everything a logged-in user can do. Holds the whole `UserList` plus the
-/// user's name; `self.me()` re-finds the `User` on demand. That lookup is
-/// O(n), which is fine at this scale and buys us the ability to mutate two
-/// users in one operation (friend requests) without fighting the borrow
-/// checker.
+/// user's username; `self.me()` re-finds the `User` on demand. With the
+/// hash-table index that lookup is O(1), and doing it per action is what
+/// lets us mutate two users in one operation (friend requests, posting on
+/// a friend's wall) without fighting the borrow checker.
 struct Session<'a> {
     input: &'a mut Input,
     users: &'a mut UserList,
@@ -128,20 +140,31 @@ impl Session<'_> {
             .expect("logged-in user cannot vanish mid-session")
     }
 
+    /// "Real Name (@username)" — how a user is shown everywhere in the UI.
+    /// Falls back to the bare handle for a reference to a deleted account.
+    fn label(&self, username: &str) -> String {
+        match self.users.find_user(username) {
+            Some(u) => format!("{} (@{})", u.name(), u.username()),
+            None => format!("@{username}"),
+        }
+    }
+
     fn run(&mut self) {
         loop {
             println!();
-            println!("--- {} ---", self.me);
+            println!("--- {} ---", self.label(&self.me.clone()));
             println!("  1. My wall ({} posts)", self.me().wall().len());
             println!("  2. My friends ({}) — view walls, remove", self.me().friend_count());
             println!("  3. Search for users / send a friend request");
             println!("  4. Pending friend requests ({})", self.me().pending_count());
-            println!("  5. Change my university");
-            println!("  6. Change my password");
-            println!("  7. Show my profile");
-            println!("  8. Log out");
+            println!("  5. People you may know");
+            println!("  6. Degrees of separation");
+            println!("  7. Change my university");
+            println!("  8. Change my password");
+            println!("  9. Show my profile");
+            println!(" 10. Log out");
 
-            match self.input.choice("Choice: ", 1..=8) {
+            match self.input.choice("Choice: ", 1..=10) {
                 Some(1) => {
                     let me = self.me.clone();
                     self.view_wall(&me);
@@ -149,10 +172,12 @@ impl Session<'_> {
                 Some(2) => self.my_friends(),
                 Some(3) => self.search_users(),
                 Some(4) => self.pending_requests(),
-                Some(5) => self.change_university(),
-                Some(6) => self.change_password(),
-                Some(7) => print!("{}", self.me()),
-                Some(8) | None => return,
+                Some(5) => self.people_you_may_know(),
+                Some(6) => self.degrees_of_separation(),
+                Some(7) => self.change_university(),
+                Some(8) => self.change_password(),
+                Some(9) => print!("{}", self.me()),
+                Some(10) | None => return,
                 Some(_) => unreachable!("choice() validated the range"),
             }
         }
@@ -203,7 +228,7 @@ impl Session<'_> {
                 Some(3) => {
                     let Some(id) = self.pick_post(&ids, "Delete post") else { continue };
                     match self.users.delete_post(&self.me, owner, id) {
-                        Ok(post) => println!("Deleted: {post}: {}", post.text()),
+                        Ok(post) => println!("Deleted: {}", post.text()),
                         Err(e) => println!("Could not delete: {e}."),
                     }
                 }
@@ -230,7 +255,7 @@ impl Session<'_> {
                         continue;
                     }
                     match self.users.delete_comment(&self.me, owner, id, c - 1) {
-                        Ok(comment) => println!("Deleted comment: {comment}"),
+                        Ok(comment) => println!("Deleted comment: {}", comment.text()),
                         Err(e) => println!("Could not delete: {e}."),
                     }
                 }
@@ -255,11 +280,11 @@ impl Session<'_> {
         let mut ids = List::new();
         println!();
         let Some(user) = self.users.find_user(owner) else {
-            println!("(user {owner:?} no longer exists)");
+            println!("(user @{owner} no longer exists)");
             return ids;
         };
         let wall = user.wall();
-        let whose = if owner == self.me { "My".to_string() } else { format!("{owner}'s") };
+        let whose = if owner == self.me { "My".to_string() } else { format!("{}'s", user.name()) };
         println!("=== {whose} wall — {} post(s), {} ===", wall.len(), order.label());
         if wall.is_empty() {
             println!("  (no posts yet)");
@@ -267,13 +292,29 @@ impl Session<'_> {
         }
         for (i, post) in wall.sorted(order).iter().enumerate() {
             ids.push_back(post.id());
-            println!("{:>3}. {post}", i + 1);
+            println!("{:>3}. {}", i + 1, self.post_header(post));
             println!("     {}", post.text());
             for (j, c) in post.comments().enumerate() {
-                println!("       {:>2}) {c}", j + 1);
+                println!(
+                    "       {:>2}) {} · {}: {}",
+                    j + 1,
+                    self.label(c.author()),
+                    social_network::time::format(c.timestamp()),
+                    c.text()
+                );
             }
         }
         ids
+    }
+
+    /// "Alice (@alice) → Bob (@bob)'s wall · 2026-09-17 10:00"
+    fn post_header(&self, post: &WallPost) -> String {
+        let when = social_network::time::format(post.timestamp());
+        if post.author() == post.owner() {
+            format!("{} · {when}", self.label(post.author()))
+        } else {
+            format!("{} → {}'s wall · {when}", self.label(post.author()), self.label(post.owner()))
+        }
     }
 
     /// Ask for a post number from the last printed listing; `None` if the
@@ -295,27 +336,27 @@ impl Session<'_> {
     // --- friends ---------------------------------------------------------
 
     fn search_users(&mut self) {
-        let Some(query) = self.input.nonempty("Search for name containing: ") else {
+        let Some(query) = self.input.nonempty("Search names or usernames containing: ") else {
             return;
         };
 
-        // Snapshot the matching names into our own List so the user can
-        // pick by number. (Names, not `&User`s, so the borrow of `users`
+        // Snapshot the matching usernames into our own List so the user can
+        // pick by number. (Usernames, not `&User`s, so the borrow of `users`
         // ends here and we're free to mutate it below.)
-        let hits: List<String> = self
+        let mut hits: List<String> = self
             .users
             .search(&query, &self.me)
-            .map(|u| u.name().to_string())
+            .map(|u| u.username().to_string())
             .collect();
+        hits.sort_by(|a, b| a < b);
 
         if hits.is_empty() {
             println!("No users match {query:?}.");
             return;
         }
         println!("Found {} user(s):", hits.len());
-        for (i, name) in hits.iter().enumerate() {
-            let status = self.relationship(name);
-            println!("  {:>3}. {name}{status}", i + 1);
+        for (i, username) in hits.iter().enumerate() {
+            println!("  {:>3}. {}{}", i + 1, self.label(username), self.relationship(username));
         }
 
         let Some(n) = self
@@ -327,9 +368,13 @@ impl Session<'_> {
         if n == 0 {
             return;
         }
-        let target = hits.get(n - 1).expect("choice() validated the range");
+        let target = hits.get(n - 1).expect("choice() validated the range").clone();
+        self.send_request(&target);
+    }
+
+    fn send_request(&mut self, target: &str) {
         match self.users.send_friend_request(&self.me, target) {
-            Ok(()) => println!("Friend request sent to {target}."),
+            Ok(()) => println!("Friend request sent to {}.", self.label(target)),
             Err(e) => println!("Could not send request: {e}."),
         }
     }
@@ -361,8 +406,9 @@ impl Session<'_> {
             }
 
             println!("Pending friend requests:");
-            for (i, name) in requests.iter().enumerate() {
-                println!("  {:>3}. {name}", i + 1);
+            for (i, username) in requests.iter().enumerate() {
+                let mutual = self.users.mutual_friends(&self.me, username).len();
+                println!("  {:>3}. {}  ({mutual} mutual friends)", i + 1, self.label(username));
             }
             let Some(n) = self
                 .input
@@ -380,11 +426,11 @@ impl Session<'_> {
             println!("  3. Leave it for now");
             match self.input.choice("Choice: ", 1..=3) {
                 Some(1) => match self.users.accept_friend_request(&self.me, &requester) {
-                    Ok(()) => println!("You and {requester} are now friends."),
+                    Ok(()) => println!("You and {} are now friends.", self.label(&requester)),
                     Err(e) => println!("Could not accept: {e}."),
                 },
                 Some(2) => match self.users.decline_friend_request(&self.me, &requester) {
-                    Ok(()) => println!("Declined {requester}'s request."),
+                    Ok(()) => println!("Declined."),
                     Err(e) => println!("Could not decline: {e}."),
                 },
                 Some(3) => {}
@@ -396,16 +442,17 @@ impl Session<'_> {
 
     fn my_friends(&mut self) {
         loop {
-            let friends: List<String> = self.me().friends().cloned().collect();
+            let mut friends: List<String> = self.me().friends().cloned().collect();
+            friends.sort_by(|a, b| a < b);
             if friends.is_empty() {
-                println!("You have no friends yet. Try searching for some!");
+                println!("You have no friends yet. Try 'People you may know' or search!");
                 return;
             }
 
             println!("Your friends:");
-            for (i, name) in friends.iter().enumerate() {
-                let posts = self.users.find_user(name).map_or(0, |u| u.wall().len());
-                println!("  {:>3}. {name}  ({posts} posts)", i + 1);
+            for (i, username) in friends.iter().enumerate() {
+                let posts = self.users.find_user(username).map_or(0, |u| u.wall().len());
+                println!("  {:>3}. {}  ({posts} posts)", i + 1, self.label(username));
             }
             let Some(n) = self
                 .input
@@ -416,15 +463,28 @@ impl Session<'_> {
             if n == 0 {
                 return;
             }
-            let name = friends.get(n - 1).expect("validated").clone();
+            let username = friends.get(n - 1).expect("validated").clone();
+            let shown = self.label(&username);
 
-            println!("  1. View {name}'s wall");
-            println!("  2. Remove {name} as a friend");
-            println!("  3. Back");
-            match self.input.choice("Choice: ", 1..=3) {
-                Some(1) => self.view_wall(&name),
+            println!("  1. View {shown}'s wall");
+            println!("  2. Mutual friends");
+            println!("  3. Remove as a friend");
+            println!("  4. Back");
+            match self.input.choice("Choice: ", 1..=4) {
+                Some(1) => self.view_wall(&username),
                 Some(2) => {
-                    let Some(confirm) = self.input.line(&format!("Really remove {name}? (y/N): "))
+                    let mutual = self.users.mutual_friends(&self.me, &username);
+                    if mutual.is_empty() {
+                        println!("You and {shown} have no friends in common.");
+                    } else {
+                        println!("You and {shown} are both friends with:");
+                        for m in &mutual {
+                            println!("    - {}", self.label(m));
+                        }
+                    }
+                }
+                Some(3) => {
+                    let Some(confirm) = self.input.line(&format!("Really remove {shown}? (y/N): "))
                     else {
                         return;
                     };
@@ -432,14 +492,110 @@ impl Session<'_> {
                         println!("Not removed.");
                         continue;
                     }
-                    match self.users.remove_friend(&self.me, &name) {
-                        Ok(()) => println!("Removed {name} from your friends."),
+                    match self.users.remove_friend(&self.me, &username) {
+                        Ok(()) => println!("Removed {shown} from your friends."),
                         Err(e) => println!("Could not remove: {e}."),
                     }
                 }
-                Some(3) => {}
+                Some(4) => {}
                 None => return,
                 Some(_) => unreachable!("choice() validated the range"),
+            }
+        }
+    }
+
+    // --- graph features --------------------------------------------------
+
+    /// Friend suggestions ranked by mutual friends, with one-key requests.
+    fn people_you_may_know(&mut self) {
+        loop {
+            let suggestions = self.users.suggest_friends(&self.me, SUGGESTION_LIMIT);
+            if suggestions.is_empty() {
+                println!("No suggestions right now — make a friend or two first!");
+                return;
+            }
+            println!("People you may know:");
+            for (i, s) in suggestions.iter().enumerate() {
+                println!(
+                    "  {:>3}. {}  ({} mutual friend{})",
+                    i + 1,
+                    self.label(&s.username),
+                    s.mutual_friends,
+                    if s.mutual_friends == 1 { "" } else { "s" }
+                );
+            }
+            let Some(n) = self
+                .input
+                .choice("Send a friend request to (0 to go back): ", 0..=suggestions.len())
+            else {
+                return;
+            };
+            if n == 0 {
+                return;
+            }
+            let target = suggestions.get(n - 1).expect("validated").username.clone();
+            let mutual = self.users.mutual_friends(&self.me, &target);
+            println!("Friends you share with {}:", self.label(&target));
+            for m in &mutual {
+                println!("    - {}", self.label(m));
+            }
+            self.send_request(&target);
+        }
+    }
+
+    /// Shortest friendship chain from me to someone else.
+    fn degrees_of_separation(&mut self) {
+        let Some(typed) = self.input.nonempty("Who? (username or name): ") else { return };
+
+        // Exact username / unique name first; otherwise offer the
+        // substring matches and let them pick.
+        let target = match self.users.resolve(&typed) {
+            Some(u) => u.username().to_string(),
+            None => {
+                let mut hits: List<String> = self
+                    .users
+                    .search(&typed, "")
+                    .map(|u| u.username().to_string())
+                    .collect();
+                hits.sort_by(|a, b| a < b);
+                if hits.is_empty() {
+                    println!("Nobody matches {typed:?}.");
+                    return;
+                }
+                println!("Did you mean:");
+                for (i, u) in hits.iter().enumerate() {
+                    println!("  {:>3}. {}", i + 1, self.label(u));
+                }
+                let Some(n) = self.input.choice("Pick one (0 to cancel): ", 0..=hits.len()) else {
+                    return;
+                };
+                if n == 0 {
+                    return;
+                }
+                hits.get(n - 1).expect("validated").clone()
+            }
+        };
+
+        if target == self.me {
+            println!("That's you — zero degrees.");
+            return;
+        }
+        match self.users.shortest_path(&self.me, &target) {
+            None => println!(
+                "You and {} are not connected — no chain of friends links you.",
+                self.label(&target)
+            ),
+            Some(path) => {
+                let degrees = path.len() - 1;
+                println!(
+                    "{} is {degrees} degree{} away:",
+                    self.label(&target),
+                    if degrees == 1 { "" } else { "s" }
+                );
+                for (i, u) in path.iter().enumerate() {
+                    let arrow = if i == 0 { "  " } else { "  → " };
+                    println!("{arrow}{}", self.label(u));
+                }
             }
         }
     }
@@ -465,7 +621,7 @@ impl Session<'_> {
             println!("Passwords did not match; not changed.");
             return;
         }
-        self.me_mut().set_password(new);
+        self.me_mut().set_password(&new);
         println!("Password changed.");
     }
 }

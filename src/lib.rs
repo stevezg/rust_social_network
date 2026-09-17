@@ -15,8 +15,12 @@
 //! The binary in `main.rs` is just a menu on top of `UserList`.
 
 pub mod bag;
+pub mod hash_map;
 pub mod linked_list;
 pub mod list;
+pub mod password;
+pub mod queue;
+pub mod sha1;
 pub mod sort;
 pub mod time;
 pub mod user;
@@ -25,10 +29,12 @@ pub mod wall;
 pub mod wall_post;
 
 pub use bag::Bag;
+pub use hash_map::HashMap;
 pub use linked_list::LinkedList;
 pub use list::List;
+pub use queue::Queue;
 pub use user::User;
 pub use user_list::UserList;
-pub use user_list::{FriendError, WallError};
+pub use user_list::{FriendError, Suggestion, WallError};
 pub use wall::{Wall, WallOrder};
 pub use wall_post::{Comment, PostId, WallPost};

@@ -6,7 +6,8 @@
 //!
 //!     cargo run --release --bin seed -- --users 10000 --friends 100 --out big.txt
 //!
-//! Every generated account has the password `pw`.
+//! Every generated account has the password `pw`. Usernames look like
+//! `tgarcia`, `tgarcia2`, …; real names may repeat, as in life.
 //!
 //! Randomness comes from a tiny xorshift generator rather than the `rand`
 //! crate — keeping to the project's no-dependencies spirit, and making runs
@@ -15,7 +16,7 @@
 use std::process::exit;
 use std::time::Instant;
 
-use social_network::{time, Comment, User, UserList, WallPost};
+use social_network::{time, Comment, HashMap, User, UserList, WallPost};
 
 const PASSWORD: &str = "pw";
 const DAY: u64 = 86_400;
@@ -60,8 +61,14 @@ fn main() {
         built,
         started.elapsed()
     );
-    println!("Every account's password is {PASSWORD:?}. Try logging in as {:?}.",
-        list.iter().next().map_or("", User::name));
+    let example = list.iter().max_by_key(|u| u.wall().len() + u.friend_count());
+    if let Some(u) = example {
+        println!(
+            "Every account's password is {PASSWORD:?}. Try logging in as {:?} ({}).",
+            u.username(),
+            u.name()
+        );
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -69,15 +76,18 @@ fn main() {
 // ---------------------------------------------------------------------------
 
 fn generate(opts: &Options, rng: &mut Rng) -> UserList {
-    let names = unique_names(opts.users, rng);
+    let (names, usernames) = identities(opts.users, rng);
     let now = time::now();
 
-    // Build in a Vec first: wiring ~users×friends edges through
-    // `UserList::send_friend_request` would cost an O(n) lookup per edge.
+    // Build in a Vec and refer to people by index while wiring the graph;
+    // `names` below is what goes into the data (usernames), since that's
+    // how users reference each other.
     let mut users: Vec<User> = names
         .iter()
-        .map(|n| User::new(n.clone(), PASSWORD, rng.pick(UNIVERSITIES)))
+        .zip(&usernames)
+        .map(|(n, u)| User::new(u.clone(), n.clone(), PASSWORD, rng.pick(UNIVERSITIES)))
         .collect();
+    let names = usernames;
 
     // Friendships: an undirected graph, each node aiming for `friends`
     // edges. Capped attempts so tiny networks can't loop forever.
@@ -148,21 +158,34 @@ fn index_of(names: &[String], name: String) -> usize {
     names.iter().position(|n| *n == name).expect("friend names come from `names`")
 }
 
-/// `count` distinct "First Last" names; collisions get a numeric suffix.
-fn unique_names(count: usize, rng: &mut Rng) -> Vec<String> {
-    let mut names: Vec<String> = Vec::with_capacity(count);
-    let mut seen = std::collections::HashSet::with_capacity(count);
+/// `count` (real name, username) pairs. Real names are drawn freely and
+/// may repeat; usernames are first-initial + last-name, made unique with a
+/// numeric suffix. Uniqueness is tracked with our own `HashMap`.
+fn identities(count: usize, rng: &mut Rng) -> (Vec<String>, Vec<String>) {
+    let mut names = Vec::with_capacity(count);
+    let mut usernames = Vec::with_capacity(count);
+    let mut taken: HashMap<String, ()> = HashMap::new();
     while names.len() < count {
-        let base = format!("{} {}", rng.pick(FIRST_NAMES), rng.pick(LAST_NAMES));
+        let first = rng.pick(FIRST_NAMES);
+        let last = rng.pick(LAST_NAMES);
+        let base: String = first
+            .chars()
+            .take(1)
+            .chain(last.chars())
+            .filter(char::is_ascii_alphanumeric)
+            .flat_map(char::to_lowercase)
+            .collect();
         let mut candidate = base.clone();
         let mut k = 2;
-        while !seen.insert(candidate.clone()) {
-            candidate = format!("{base} {k}");
+        while taken.contains_key(&candidate) {
+            candidate = format!("{base}{k}");
             k += 1;
         }
-        names.push(candidate);
+        taken.insert(candidate.clone(), ());
+        names.push(format!("{first} {last}"));
+        usernames.push(candidate);
     }
-    names
+    (names, usernames)
 }
 
 // ---------------------------------------------------------------------------

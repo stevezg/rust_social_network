@@ -84,6 +84,10 @@ impl Comment {
         &self.text
     }
 
+    pub(crate) fn set_author(&mut self, author: impl Into<String>) {
+        self.author = sanitize(author.into());
+    }
+
     /// Three lines: author, timestamp, text.
     fn write_to(&self, out: &mut String) {
         out.push_str(&format!("{}\n{}\n{}\n", self.author, self.timestamp, self.text));
@@ -183,6 +187,16 @@ impl WallPost {
 
     pub fn set_text(&mut self, text: impl Into<String>) {
         self.text = sanitize(text.into());
+    }
+
+    /// Rewrite every name in this post through `f`. Used once, when
+    /// upgrading a pre-username data file.
+    pub(crate) fn rename_all(&mut self, f: &impl Fn(&str) -> String) {
+        self.author = f(&self.author);
+        self.owner = f(&self.owner);
+        for c in &mut self.comments {
+            c.set_author(f(&c.author));
+        }
     }
 
     /// When something last happened to this post: its creation, or the

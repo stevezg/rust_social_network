@@ -99,6 +99,10 @@ impl Wall {
         self.posts.iter()
     }
 
+    pub(crate) fn iter_mut(&mut self) -> linked_list::IterMut<'_, WallPost> {
+        self.posts.iter_mut()
+    }
+
     /// A view of the posts in the requested order. Borrows rather than
     /// clones; the returned list is just a sorted set of references.
     pub fn sorted(&self, order: WallOrder) -> List<&WallPost> {

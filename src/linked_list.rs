@@ -94,6 +94,35 @@ impl<T> LinkedList<T> {
         self.len += 1;
     }
 
+    /// Insert `value` so that it ends up at position `index` (0 = front,
+    /// `len` = back). Returns `Err(value)` if `index > len`, handing the
+    /// value back so nothing is lost. O(n).
+    pub fn insert(&mut self, index: usize, value: T) -> Result<(), T> {
+        if index > self.len {
+            return Err(value);
+        }
+        if index == 0 {
+            self.push_front(value);
+            return Ok(());
+        }
+        if index == self.len {
+            self.push_back(value);
+            return Ok(());
+        }
+        // Strictly in the middle: `next` and `next.prev` are both non-null.
+        let next = self.node_at(index).expect("index < len checked above");
+        // SAFETY: `next` is a live node with a live predecessor, because
+        // 0 < index < len.
+        unsafe {
+            let prev = (*next).prev;
+            let node = Box::into_raw(Box::new(Node { value, prev, next }));
+            (*prev).next = node;
+            (*next).prev = node;
+        }
+        self.len += 1;
+        Ok(())
+    }
+
     /// Remove and return the first element, or `None` if empty. O(1).
     pub fn pop_front(&mut self) -> Option<T> {
         if self.head.is_null() {
@@ -355,6 +384,24 @@ mod tests {
         assert_eq!(list.remove(2), Some(4)); // was the tail
         assert_eq!(list.remove(7), None);
         assert_eq!(list.iter().copied().collect::<Vec<_>>(), vec![1, 3]);
+    }
+
+    #[test]
+    fn insert_at_positions() {
+        let mut list = LinkedList::new();
+        assert_eq!(list.insert(1, 0), Err(0)); // out of range on empty list
+        assert_eq!(list.insert(0, 2), Ok(())); // [2]
+        assert_eq!(list.insert(0, 0), Ok(())); // [0, 2]
+        assert_eq!(list.insert(2, 3), Ok(())); // [0, 2, 3]  (at back)
+        assert_eq!(list.insert(1, 1), Ok(())); // [0, 1, 2, 3] (middle)
+        assert_eq!(list.iter().copied().collect::<Vec<_>>(), vec![0, 1, 2, 3]);
+        assert_eq!(list.len(), 4);
+        // backwards traversal must also be intact after a middle insert
+        assert_eq!(list.pop_back(), Some(3));
+        assert_eq!(list.pop_back(), Some(2));
+        assert_eq!(list.pop_back(), Some(1));
+        assert_eq!(list.pop_back(), Some(0));
+        assert_eq!(list.pop_back(), None);
     }
 
     #[test]

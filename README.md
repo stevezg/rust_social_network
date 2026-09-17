@@ -1,8 +1,10 @@
 # social_network
 
-A Rust port of CS 104 Assignment 3: a tiny social network built on a
-hand-written doubly linked list (no `std::collections`), with wall posts,
-users, a user database, and a text-based menu that persists to a file.
+A Rust port of the CS 104 social network project (Assignments 3 and 6): a
+tiny social network built on a hand-written doubly linked list (no
+`std::collections`), with List and Bag ADTs on top, wall posts, users, a
+friendship graph with pending requests, and a text-based menu that
+persists to a file.
 
 ## Prerequisites
 
@@ -22,15 +24,22 @@ cargo run                     # data is stored in ./users.txt
 cargo run -- path/to/other.txt   # or pick a different data file
 ```
 
-Main menu: log in, create a user, or quit. Once logged in you can view your
-wall, write a post, delete a post (by number), change your university or
-password, or log out. Logging out saves everything to the data file, which
-is created on first use.
+Main menu: log in, create a user, or quit. Once logged in you can:
+
+- view your wall, write a post, delete a post (by number)
+- search other users by name (case-insensitive substring) and send a
+  friend request to one of the results
+- review pending friend requests and accept, decline, or leave each one
+- list your friends and remove one
+- change your university or password, view your profile, log out
+
+Logging out saves everything to the data file, which is created on first
+use.
 
 ## Test and lint
 
 ```sh
-cargo test              # 18 unit tests (linked list, parsing, file round-trip)
+cargo test              # 26 unit tests (containers, parsing, friend graph, file round-trip)
 cargo clippy --all-targets
 ```
 
@@ -47,13 +56,20 @@ cargo +nightly miri test linked_list
 ```
 src/
   lib.rs          module tree and re-exports
-  linked_list.rs  generic doubly linked list  (assignment part 2)
-  wall_post.rs    WallPost                    (part 3)
-  wall.rs         Wall = LinkedList<WallPost> (part 4)
-  user.rs         User: name, password, university, Wall  (part 5)
-  user_list.rs    UserList = LinkedList<User>, file I/O   (part 6)
-  main.rs         text UI                     (part 7)
+  linked_list.rs  generic doubly linked list (raw pointers, the only `unsafe`)
+  list.rs         List ADT: ordered, positional        (HW6 part 2)
+  bag.rs          Bag ADT: unordered                   (HW6 part 2)
+  wall_post.rs    WallPost
+  wall.rs         Wall = List<WallPost>
+  user.rs         User: credentials, university, Wall, Bag<friend>, Bag<request>
+  user_list.rs    UserList = Bag<User>; search; friend-graph ops; file I/O
+  main.rs         text UI
 ```
+
+Friendships are an undirected graph stored as adjacency lists: each `User`
+holds a `Bag` of friend names, and `UserList` is responsible for keeping
+the two directions in sync (it's the only type that can reach both users).
+Pending requests are directed — only the recipient holds one.
 
 ## Data file format
 
@@ -64,6 +80,10 @@ USER
 alice
 hunter2
 USC
+FRIENDS 1
+bob
+REQUESTS 1
+Tommy Trojan
 POSTS 2
 alice
 second post
@@ -71,4 +91,5 @@ alice
 first post
 ```
 
-Posts are stored newest-first.
+Posts are stored newest-first. Files from the HW3 version (without the
+`FRIENDS`/`REQUESTS` sections) are not readable by this version.

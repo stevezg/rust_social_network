@@ -1,21 +1,23 @@
-//! A user's wall: an ordered collection of `WallPost`s backed by our own
-//! linked list.
+//! A user's wall: an ordered, positional collection of `WallPost`s.
+//!
+//! A wall *is* a List in the ADT sense — posts have a definite order and the
+//! UI refers to them by position ("delete post 3") — so it sits on `List`
+//! rather than directly on the linked list.
 
 use std::fmt;
 
-use crate::linked_list::LinkedList;
+use crate::linked_list;
+use crate::list::List;
 use crate::wall_post::{next_line, ParseError, WallPost};
 
 #[derive(Default)]
 pub struct Wall {
-    posts: LinkedList<WallPost>,
+    posts: List<WallPost>,
 }
 
 impl Wall {
     pub fn new() -> Self {
-        Wall {
-            posts: LinkedList::new(),
-        }
+        Wall { posts: List::new() }
     }
 
     pub fn len(&self) -> usize {
@@ -41,7 +43,8 @@ impl Wall {
         self.posts.get(index)
     }
 
-    pub fn posts(&self) -> impl Iterator<Item = &WallPost> {
+    /// Iterate newest to oldest. `&wall` also works directly in a `for`.
+    pub fn iter(&self) -> linked_list::Iter<'_, WallPost> {
         self.posts.iter()
     }
 
@@ -86,6 +89,14 @@ impl Wall {
     }
 }
 
+impl<'a> IntoIterator for &'a Wall {
+    type Item = &'a WallPost;
+    type IntoIter = linked_list::Iter<'a, WallPost>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.iter()
+    }
+}
+
 /// Human-readable listing, numbered so the UI can ask "which one?".
 impl fmt::Display for Wall {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -114,7 +125,7 @@ mod tests {
     #[test]
     fn newest_first() {
         let w = sample();
-        let texts: Vec<_> = w.posts().map(|p| p.text()).collect();
+        let texts: Vec<_> = w.iter().map(|p| p.text()).collect();
         assert_eq!(texts, ["third", "second", "first"]);
     }
 

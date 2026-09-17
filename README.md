@@ -40,9 +40,20 @@ use.
 
 ## Seed data
 
-`users.txt` ships with a generated network of ~40 people. Every seeded
-account's password is `pw`. To regenerate, or to build the 10,000-user
-network Assignment 8 asks for:
+`users.txt` ships with a generated network of ~40 people. **Every seeded
+account's password is `pw`.** Good accounts to try:
+
+| Name | Password | |
+|---|---|---|
+| `Trent Garcia` | `pw` | 8 posts, 10 friends |
+| `Dave Grant` | `pw` | 7 posts, 15 friends |
+| `Sven Dubois` | `pw` | 7 posts, 14 friends |
+
+A brand-new account you create yourself starts with no friends and no
+posts — search for people (option 3) and send requests, or log in as one
+of the seeded users to see a full wall.
+
+To regenerate, or to build the 10,000-user network Assignment 8 asks for:
 
 ```sh
 cargo run --bin seed -- --force                       # small, default

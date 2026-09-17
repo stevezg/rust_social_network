@@ -5,8 +5,9 @@
 //! * [`linked_list::LinkedList`] — the generic container everything sits on.
 //! * [`list::List`]              — ordered, positional ADT over the linked list.
 //! * [`bag::Bag`]                — unordered ADT over the linked list.
-//! * [`wall_post::WallPost`]     — one post.
-//! * [`wall::Wall`]              — a `List<WallPost>`.
+//! * [`sort::merge_sort`]        — hand-written stable merge sort over `List`.
+//! * [`wall_post::WallPost`]     — one post: author, wall owner, time, and a `List` of `Comment`s.
+//! * [`wall::Wall`]              — a `List<WallPost>` addressed by id, viewable in several orders.
 //! * [`user::User`]              — credentials, profile, a `Wall`, and `Bag`s of friends and pending requests.
 //! * [`user_list::UserList`]     — a `Bag<User>` that can load/save itself to a file, and that owns the
 //!   friendship-graph operations (they touch two users at once).
@@ -16,6 +17,8 @@
 pub mod bag;
 pub mod linked_list;
 pub mod list;
+pub mod sort;
+pub mod time;
 pub mod user;
 pub mod user_list;
 pub mod wall;
@@ -26,5 +29,6 @@ pub use linked_list::LinkedList;
 pub use list::List;
 pub use user::User;
 pub use user_list::UserList;
-pub use wall::Wall;
-pub use wall_post::WallPost;
+pub use user_list::{FriendError, WallError};
+pub use wall::{Wall, WallOrder};
+pub use wall_post::{Comment, PostId, WallPost};

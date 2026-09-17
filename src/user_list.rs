@@ -13,7 +13,7 @@ use std::path::Path;
 use crate::bag::Bag;
 use crate::linked_list;
 use crate::user::User;
-use crate::wall_post::ParseError;
+use crate::wall_post::{Comment, ParseError, PostId, WallPost};
 
 #[derive(Default)]
 pub struct UserList {
@@ -80,6 +80,37 @@ impl fmt::Display for FriendError {
 }
 
 impl std::error::Error for FriendError {}
+
+/// Why a wall operation was refused.
+#[derive(Debug, PartialEq, Eq)]
+pub enum WallError {
+    NoSuchUser(String),
+    /// Only friends (and the owner) may write on or view a wall.
+    NotFriends,
+    NoSuchPost,
+    NoSuchComment,
+    /// You may delete a post only if you wrote it or it's on your wall.
+    NotYourPost,
+    /// You may delete only your own comments.
+    NotYourComment,
+}
+
+impl fmt::Display for WallError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            WallError::NoSuchUser(n) => write!(f, "there is no user named {n:?}"),
+            WallError::NotFriends => write!(f, "you can only do that on a friend's wall"),
+            WallError::NoSuchPost => write!(f, "that post no longer exists"),
+            WallError::NoSuchComment => write!(f, "that comment no longer exists"),
+            WallError::NotYourPost => {
+                write!(f, "you can only delete posts you wrote or posts on your own wall")
+            }
+            WallError::NotYourComment => write!(f, "you can only delete your own comments"),
+        }
+    }
+}
+
+impl std::error::Error for WallError {}
 
 impl UserList {
     pub fn new() -> Self {
@@ -239,6 +270,104 @@ impl UserList {
         Ok(())
     }
 
+    // --- walls -----------------------------------------------------------
+    //
+    // All wall writes go through here so the permission rules are in one
+    // place: you may read/write a wall if it is yours or a friend's; you
+    // may delete a post you wrote or one on your wall; you may delete only
+    // your own comments.
+
+    /// May `actor` see and write on `owner`'s wall?
+    pub fn can_access_wall(&self, actor: &str, owner: &str) -> Result<(), WallError> {
+        if actor == owner {
+            return Ok(());
+        }
+        let me = self
+            .find_user(actor)
+            .ok_or_else(|| WallError::NoSuchUser(actor.to_string()))?;
+        if self.find_user(owner).is_none() {
+            return Err(WallError::NoSuchUser(owner.to_string()));
+        }
+        if me.is_friend(owner) {
+            Ok(())
+        } else {
+            Err(WallError::NotFriends)
+        }
+    }
+
+    /// `actor` writes `text` on `owner`'s wall. Returns the new post's id.
+    pub fn post_on_wall(
+        &mut self,
+        actor: &str,
+        owner: &str,
+        text: impl Into<String>,
+    ) -> Result<PostId, WallError> {
+        self.can_access_wall(actor, owner)?;
+        let post = WallPost::new(actor, owner, text);
+        let wall_owner = self
+            .find_user_mut(owner)
+            .ok_or_else(|| WallError::NoSuchUser(owner.to_string()))?;
+        Ok(wall_owner.wall_mut().add_post(post))
+    }
+
+    /// `actor` deletes post `id` from `owner`'s wall.
+    pub fn delete_post(
+        &mut self,
+        actor: &str,
+        owner: &str,
+        id: PostId,
+    ) -> Result<WallPost, WallError> {
+        self.can_access_wall(actor, owner)?;
+        let wall_owner = self
+            .find_user_mut(owner)
+            .ok_or_else(|| WallError::NoSuchUser(owner.to_string()))?;
+        let post = wall_owner.wall().post(id).ok_or(WallError::NoSuchPost)?;
+        if post.author() != actor && owner != actor {
+            return Err(WallError::NotYourPost);
+        }
+        wall_owner
+            .wall_mut()
+            .remove_post(id)
+            .ok_or(WallError::NoSuchPost)
+    }
+
+    /// `actor` comments on post `id` on `owner`'s wall.
+    pub fn add_comment(
+        &mut self,
+        actor: &str,
+        owner: &str,
+        id: PostId,
+        text: impl Into<String>,
+    ) -> Result<(), WallError> {
+        self.can_access_wall(actor, owner)?;
+        let wall_owner = self
+            .find_user_mut(owner)
+            .ok_or_else(|| WallError::NoSuchUser(owner.to_string()))?;
+        let post = wall_owner.wall_mut().post_mut(id).ok_or(WallError::NoSuchPost)?;
+        post.add_comment(Comment::new(actor, text));
+        Ok(())
+    }
+
+    /// `actor` deletes the `index`-th comment on post `id` on `owner`'s wall.
+    pub fn delete_comment(
+        &mut self,
+        actor: &str,
+        owner: &str,
+        id: PostId,
+        index: usize,
+    ) -> Result<Comment, WallError> {
+        self.can_access_wall(actor, owner)?;
+        let wall_owner = self
+            .find_user_mut(owner)
+            .ok_or_else(|| WallError::NoSuchUser(owner.to_string()))?;
+        let post = wall_owner.wall_mut().post_mut(id).ok_or(WallError::NoSuchPost)?;
+        let comment = post.comment(index).ok_or(WallError::NoSuchComment)?;
+        if comment.author() != actor {
+            return Err(WallError::NotYourComment);
+        }
+        post.remove_comment(index).ok_or(WallError::NoSuchComment)
+    }
+
     // --- persistence -----------------------------------------------------
 
     /// The whole database as one string: user blocks back to back.
@@ -382,6 +511,51 @@ mod tests {
         assert!(!list.find_user("Tommy Trojan").unwrap().has_request_from("alice"));
     }
 
+    fn befriend(list: &mut UserList, a: &str, b: &str) {
+        list.send_friend_request(a, b).unwrap();
+        list.accept_friend_request(b, a).unwrap();
+    }
+
+    #[test]
+    fn wall_permissions() {
+        let mut list = sample();
+        // strangers can't post
+        assert_eq!(list.post_on_wall("alice", "bob", "hi"), Err(WallError::NotFriends));
+        assert_eq!(
+            list.post_on_wall("alice", "ghost", "hi"),
+            Err(WallError::NoSuchUser("ghost".into()))
+        );
+        befriend(&mut list, "alice", "bob");
+
+        // alice posts on bob's wall; both can see it there
+        let id = list.post_on_wall("alice", "bob", "hi bob").unwrap();
+        let post = list.find_user("bob").unwrap().wall().post(id).unwrap();
+        assert_eq!((post.author(), post.owner()), ("alice", "bob"));
+
+        // Tommy is nobody's friend: can't comment or delete
+        assert_eq!(list.add_comment("Tommy Trojan", "bob", id, "x"), Err(WallError::NotFriends));
+        assert_eq!(list.delete_post("Tommy Trojan", "bob", id), Err(WallError::NotFriends));
+
+        // bob (owner) and alice (author) comment; each may delete only their own
+        list.add_comment("bob", "bob", id, "hey").unwrap();
+        list.add_comment("alice", "bob", id, "yo").unwrap();
+        assert_eq!(list.delete_comment("alice", "bob", id, 0), Err(WallError::NotYourComment));
+        assert_eq!(list.delete_comment("bob", "bob", id, 0).unwrap().text(), "hey");
+        assert_eq!(list.delete_comment("bob", "bob", id, 0), Err(WallError::NotYourComment));
+        assert_eq!(list.delete_comment("bob", "bob", id, 9), Err(WallError::NoSuchComment));
+
+        // a third friend of bob can neither delete alice's post ...
+        befriend(&mut list, "bob", "Tommy Trojan");
+        assert_eq!(list.delete_post("Tommy Trojan", "bob", id), Err(WallError::NotYourPost));
+        // ... but the owner can delete a friend's post
+        assert_eq!(list.delete_post("bob", "bob", id).unwrap().text(), "hi bob");
+        assert_eq!(list.delete_post("bob", "bob", id), Err(WallError::NoSuchPost));
+
+        // and the author can delete their own post on a friend's wall
+        let id2 = list.post_on_wall("alice", "bob", "again").unwrap();
+        assert!(list.delete_post("alice", "bob", id2).is_ok());
+    }
+
     #[test]
     fn round_trips_through_file() {
         let mut list = sample();
@@ -397,7 +571,7 @@ mod tests {
         let back = UserList::read_from_file(&path).unwrap();
         assert_eq!(back.to_formatted_string(), list.to_formatted_string());
         let alice = back.find_user("alice").unwrap();
-        assert_eq!(alice.wall().post(0).unwrap().text(), "hi from alice");
+        assert_eq!(alice.wall().iter().next().unwrap().text(), "hi from alice");
         assert!(alice.is_friend("bob"));
         assert!(alice.has_request_from("Tommy Trojan"));
 

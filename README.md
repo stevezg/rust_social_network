@@ -1,10 +1,10 @@
 # social_network
 
-A Rust port of the CS 104 social network project (Assignments 3 and 6): a
-tiny social network built on a hand-written doubly linked list (no
-`std::collections`), with List and Bag ADTs on top, wall posts, users, a
-friendship graph with pending requests, and a text-based menu that
-persists to a file.
+A Rust port of the CS 104 social network project (Assignments 3, 6 and 8):
+a tiny social network built on a hand-written doubly linked list (no
+`std::collections`), with List and Bag ADTs and a merge sort on top; wall
+posts with comments, a friendship graph with pending requests, posting on
+friends' walls, and a text-based menu that persists to a file.
 
 ## Prerequisites
 
@@ -26,20 +26,37 @@ cargo run -- path/to/other.txt   # or pick a different data file
 
 Main menu: log in, create a user, or quit. Once logged in you can:
 
-- view your wall, write a post, delete a post (by number)
+- browse your wall or a friend's wall, sorted by post time or by most
+  recent activity; write posts, comment, delete posts (yours anywhere, or
+  anyone's on your own wall) and delete your own comments
 - search other users by name (case-insensitive substring) and send a
   friend request to one of the results
 - review pending friend requests and accept, decline, or leave each one
-- list your friends and remove one
+- list your friends, view their walls, remove one
 - change your university or password, view your profile, log out
 
 Logging out saves everything to the data file, which is created on first
 use.
 
+## Seed data
+
+`users.txt` ships with a generated network of ~40 people. Every seeded
+account's password is `pw`. To regenerate, or to build the 10,000-user
+network Assignment 8 asks for:
+
+```sh
+cargo run --bin seed -- --force                       # small, default
+cargo run --release --bin seed -- --users 10000 --friends 100 --out big.txt
+cargo run --release -- big.txt                        # ~0.3 s to load
+```
+
+`seed --help` lists the options (`--users`, `--friends`, `--posts`,
+`--seed`, `--out`, `--force`).
+
 ## Test and lint
 
 ```sh
-cargo test              # 26 unit tests (containers, parsing, friend graph, file round-trip)
+cargo test              # 38 unit tests (containers, sort, parsing, permissions, file round-trip)
 cargo clippy --all-targets
 ```
 
@@ -59,12 +76,20 @@ src/
   linked_list.rs  generic doubly linked list (raw pointers, the only `unsafe`)
   list.rs         List ADT: ordered, positional        (HW6 part 2)
   bag.rs          Bag ADT: unordered                   (HW6 part 2)
-  wall_post.rs    WallPost
-  wall.rs         Wall = List<WallPost>
+  sort.rs         merge sort over List, comparator passed as a closure (HW8 part 4)
+  time.rs         epoch timestamps and a UTC formatter
+  wall_post.rs    WallPost (author, wall owner, time, text, List<Comment>) and Comment
+  wall.rs         Wall = List<WallPost>, addressed by id; WallOrder comparators
   user.rs         User: credentials, university, Wall, Bag<friend>, Bag<request>
-  user_list.rs    UserList = Bag<User>; search; friend-graph ops; file I/O
+  user_list.rs    UserList = Bag<User>; search; friend-graph and wall ops with permission checks; file I/O
   main.rs         text UI
+  bin/seed.rs     data generator
 ```
+
+Permission rules (enforced in `UserList`): you can read and write a wall
+if it's yours or a friend's; you can delete a post you wrote or any post on
+your own wall; you can delete only your own comments. Timestamps are shown
+in UTC.
 
 Friendships are an undirected graph stored as adjacency lists: each `User`
 holds a `Bag` of friend names, and `UserList` is responsible for keeping
@@ -84,13 +109,18 @@ FRIENDS 1
 bob
 REQUESTS 1
 Tommy Trojan
-POSTS 2
-alice
-second post
-alice
-first post
+POSTS 1
+POST 3 1758067200          ← id, seconds since epoch
+bob                        ← author
+alice                      ← whose wall
+hey alice                  ← text
+COMMENTS 1
+alice                      ← comment author
+1758070800                 ← comment time
+hi bob                     ← comment text
 ```
 
-Posts are stored newest-first. Files from the HW3 version (without the
-`FRIENDS`/`REQUESTS` sections) still load; they are upgraded to the new
-format on the next save.
+Posts are stored newest-first; comments oldest-first. Files from the HW3
+and HW6 versions still load (missing sections are treated as empty, and
+two-line posts get synthetic timestamps); they are upgraded on the next
+save.

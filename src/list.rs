@@ -7,6 +7,7 @@
 
 use crate::linked_list::{self, LinkedList};
 
+#[derive(Clone, PartialEq, Eq, Debug)]
 pub struct List<T> {
     items: LinkedList<T>,
 }
@@ -52,6 +53,10 @@ impl<T> List<T> {
     }
 
     /// Convenience wrappers for the two most common positions.
+    pub fn pop_front(&mut self) -> Option<T> {
+        self.items.pop_front()
+    }
+
     pub fn push_front(&mut self, item: T) {
         self.items.push_front(item);
     }
@@ -62,6 +67,12 @@ impl<T> List<T> {
 
     pub fn clear(&mut self) {
         while self.items.pop_front().is_some() {}
+    }
+
+    /// Sort in place using our merge sort; see `sort.rs`.
+    pub fn sort_by<F: Fn(&T, &T) -> bool>(&mut self, is_before: F) {
+        let taken = std::mem::take(self);
+        *self = crate::sort::merge_sort(taken, &is_before);
     }
 
     pub fn iter(&self) -> linked_list::Iter<'_, T> {
@@ -76,6 +87,14 @@ impl<T> List<T> {
 impl<T> Default for List<T> {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+impl<T> FromIterator<T> for List<T> {
+    fn from_iter<I: IntoIterator<Item = T>>(iter: I) -> Self {
+        List {
+            items: iter.into_iter().collect(),
+        }
     }
 }
 
@@ -112,6 +131,9 @@ mod tests {
         assert_eq!(l.remove(1), Some("B"));
         assert_eq!(l.remove(5), None);
         assert_eq!(l.get(1), Some(&"c"));
+        assert_eq!(l.pop_front(), Some("a"));
+        l.sort_by(|a, b| a > b);
+        assert_eq!(l.iter().copied().collect::<Vec<_>>(), ["d", "c"]);
         l.clear();
         assert!(l.is_empty());
     }

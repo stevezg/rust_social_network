@@ -4,7 +4,7 @@
 
 use std::io::{self, BufRead, Write};
 
-use social_network::{List, User, UserList};
+use social_network::{List, PostId, User, UserList, WallOrder};
 
 const DEFAULT_DATA_FILE: &str = "users.txt";
 
@@ -132,70 +132,164 @@ impl Session<'_> {
         loop {
             println!();
             println!("--- {} ---", self.me);
-            println!("  1. Show my wall");
-            println!("  2. Write a new post");
-            println!("  3. Delete a post");
-            println!("  4. Search for users / send a friend request");
-            println!("  5. Pending friend requests ({})", self.me().pending_count());
-            println!("  6. My friends ({})", self.me().friend_count());
-            println!("  7. Change my university");
-            println!("  8. Change my password");
-            println!("  9. Show my profile");
-            println!(" 10. Log out");
+            println!("  1. My wall ({} posts)", self.me().wall().len());
+            println!("  2. My friends ({}) — view walls, remove", self.me().friend_count());
+            println!("  3. Search for users / send a friend request");
+            println!("  4. Pending friend requests ({})", self.me().pending_count());
+            println!("  5. Change my university");
+            println!("  6. Change my password");
+            println!("  7. Show my profile");
+            println!("  8. Log out");
 
-            match self.input.choice("Choice: ", 1..=10) {
-                Some(1) => self.show_wall(),
-                Some(2) => self.write_post(),
-                Some(3) => self.delete_post(),
-                Some(4) => self.search_users(),
-                Some(5) => self.pending_requests(),
-                Some(6) => self.my_friends(),
-                Some(7) => self.change_university(),
-                Some(8) => self.change_password(),
-                Some(9) => print!("{}", self.me()),
-                Some(10) | None => return,
+            match self.input.choice("Choice: ", 1..=8) {
+                Some(1) => {
+                    let me = self.me.clone();
+                    self.view_wall(&me);
+                }
+                Some(2) => self.my_friends(),
+                Some(3) => self.search_users(),
+                Some(4) => self.pending_requests(),
+                Some(5) => self.change_university(),
+                Some(6) => self.change_password(),
+                Some(7) => print!("{}", self.me()),
+                Some(8) | None => return,
                 Some(_) => unreachable!("choice() validated the range"),
             }
         }
     }
 
-    // --- wall ------------------------------------------------------------
+    // --- walls -----------------------------------------------------------
 
-    fn show_wall(&self) {
-        let wall = self.me().wall();
-        println!("Wall ({} posts):", wall.len());
-        print!("{wall}");
-    }
+    /// Browse `owner`'s wall (your own or a friend's): read posts with their
+    /// comments, write, comment, delete, and switch sort order. Every
+    /// mutation goes through `UserList`, which enforces who may do what.
+    fn view_wall(&mut self, owner: &str) {
+        if let Err(e) = self.users.can_access_wall(&self.me, owner) {
+            println!("Can't view that wall: {e}.");
+            return;
+        }
+        let mut order = WallOrder::ByPostTime;
+        loop {
+            // Take a snapshot of post ids in display order. The user picks
+            // by number; we translate to an id so the choice is unambiguous
+            // no matter how the wall is sorted.
+            let ids = self.print_wall(owner, order);
 
-    fn write_post(&mut self) {
-        if let Some(text) = self.input.nonempty("Post: ") {
-            self.me_mut().add_post(text);
-            println!("Posted.");
+            println!();
+            println!("  1. Write a post");
+            println!("  2. Comment on a post");
+            println!("  3. Delete a post");
+            println!("  4. Delete a comment");
+            println!("  5. Sort order (currently: {})", order.label());
+            println!("  6. Back");
+            match self.input.choice("Choice: ", 1..=6) {
+                Some(1) => {
+                    if let Some(text) = self.input.nonempty("Post: ") {
+                        match self.users.post_on_wall(&self.me, owner, text) {
+                            Ok(_) => println!("Posted."),
+                            Err(e) => println!("Could not post: {e}."),
+                        }
+                    }
+                }
+                Some(2) => {
+                    let Some(id) = self.pick_post(&ids, "Comment on post") else { continue };
+                    if let Some(text) = self.input.nonempty("Comment: ") {
+                        match self.users.add_comment(&self.me, owner, id, text) {
+                            Ok(()) => println!("Comment added."),
+                            Err(e) => println!("Could not comment: {e}."),
+                        }
+                    }
+                }
+                Some(3) => {
+                    let Some(id) = self.pick_post(&ids, "Delete post") else { continue };
+                    match self.users.delete_post(&self.me, owner, id) {
+                        Ok(post) => println!("Deleted: {post}: {}", post.text()),
+                        Err(e) => println!("Could not delete: {e}."),
+                    }
+                }
+                Some(4) => {
+                    let Some(id) = self.pick_post(&ids, "Delete a comment on post") else {
+                        continue;
+                    };
+                    let n_comments = self
+                        .users
+                        .find_user(owner)
+                        .and_then(|u| u.wall().post(id))
+                        .map_or(0, |p| p.comment_count());
+                    if n_comments == 0 {
+                        println!("That post has no comments.");
+                        continue;
+                    }
+                    let Some(c) = self
+                        .input
+                        .choice("Comment number (0 to cancel): ", 0..=n_comments)
+                    else {
+                        return;
+                    };
+                    if c == 0 {
+                        continue;
+                    }
+                    match self.users.delete_comment(&self.me, owner, id, c - 1) {
+                        Ok(comment) => println!("Deleted comment: {comment}"),
+                        Err(e) => println!("Could not delete: {e}."),
+                    }
+                }
+                Some(5) => {
+                    println!("Sort by:");
+                    for (i, o) in WallOrder::ALL.iter().enumerate() {
+                        println!("  {}. {}", i + 1, o.label());
+                    }
+                    let Some(n) = self.input.choice("Choice: ", 1..=WallOrder::ALL.len()) else {
+                        return;
+                    };
+                    order = WallOrder::ALL[n - 1];
+                }
+                Some(6) | None => return,
+                Some(_) => unreachable!("choice() validated the range"),
+            }
         }
     }
 
-    fn delete_post(&mut self) {
-        let count = self.me().wall().len();
-        if count == 0 {
-            println!("You have no posts to delete.");
-            return;
-        }
-        // The wall is a List, so "post number N" maps straight onto a
-        // positional remove. Show the numbered list; 0 backs out.
-        print!("{}", self.me().wall());
-        let Some(n) = self
-            .input
-            .choice("Post number to delete (0 to cancel): ", 0..=count)
-        else {
-            return;
+    /// Print `owner`'s wall in `order`; return the post ids in that order.
+    fn print_wall(&self, owner: &str, order: WallOrder) -> List<PostId> {
+        let mut ids = List::new();
+        println!();
+        let Some(user) = self.users.find_user(owner) else {
+            println!("(user {owner:?} no longer exists)");
+            return ids;
         };
+        let wall = user.wall();
+        let whose = if owner == self.me { "My".to_string() } else { format!("{owner}'s") };
+        println!("=== {whose} wall — {} post(s), {} ===", wall.len(), order.label());
+        if wall.is_empty() {
+            println!("  (no posts yet)");
+            return ids;
+        }
+        for (i, post) in wall.sorted(order).iter().enumerate() {
+            ids.push_back(post.id());
+            println!("{:>3}. {post}", i + 1);
+            println!("     {}", post.text());
+            for (j, c) in post.comments().enumerate() {
+                println!("       {:>2}) {c}", j + 1);
+            }
+        }
+        ids
+    }
+
+    /// Ask for a post number from the last printed listing; `None` if the
+    /// user cancels, hits EOF, or the wall is empty.
+    fn pick_post(&mut self, ids: &List<PostId>, verb: &str) -> Option<PostId> {
+        if ids.is_empty() {
+            println!("There are no posts.");
+            return None;
+        }
+        let n = self
+            .input
+            .choice(&format!("{verb} number (0 to cancel): "), 0..=ids.len())?;
         if n == 0 {
-            return;
+            return None;
         }
-        match self.me_mut().delete_post(n - 1) {
-            Some(post) => println!("Deleted: {post}"),
-            None => println!("No such post."),
-        }
+        ids.get(n - 1).copied()
     }
 
     // --- friends ---------------------------------------------------------
@@ -208,10 +302,11 @@ impl Session<'_> {
         // Snapshot the matching names into our own List so the user can
         // pick by number. (Names, not `&User`s, so the borrow of `users`
         // ends here and we're free to mutate it below.)
-        let mut hits: List<String> = List::new();
-        for u in self.users.search(&query, &self.me) {
-            hits.push_back(u.name().to_string());
-        }
+        let hits: List<String> = self
+            .users
+            .search(&query, &self.me)
+            .map(|u| u.name().to_string())
+            .collect();
 
         if hits.is_empty() {
             println!("No users match {query:?}.");
@@ -259,10 +354,7 @@ impl Session<'_> {
 
     fn pending_requests(&mut self) {
         loop {
-            let mut requests: List<String> = List::new();
-            for name in self.me().pending_requests() {
-                requests.push_back(name.clone());
-            }
+            let requests: List<String> = self.me().pending_requests().cloned().collect();
             if requests.is_empty() {
                 println!("No pending friend requests.");
                 return;
@@ -303,39 +395,52 @@ impl Session<'_> {
     }
 
     fn my_friends(&mut self) {
-        let mut friends: List<String> = List::new();
-        for name in self.me().friends() {
-            friends.push_back(name.clone());
-        }
-        if friends.is_empty() {
-            println!("You have no friends yet. Try searching for some!");
-            return;
-        }
+        loop {
+            let friends: List<String> = self.me().friends().cloned().collect();
+            if friends.is_empty() {
+                println!("You have no friends yet. Try searching for some!");
+                return;
+            }
 
-        println!("Your friends:");
-        for (i, name) in friends.iter().enumerate() {
-            println!("  {:>3}. {name}", i + 1);
-        }
-        let Some(n) = self
-            .input
-            .choice("Remove a friend? (number, or 0 to go back): ", 0..=friends.len())
-        else {
-            return;
-        };
-        if n == 0 {
-            return;
-        }
-        let name = friends.get(n - 1).expect("validated");
-        let Some(confirm) = self.input.line(&format!("Remove {name} as a friend? (y/N): ")) else {
-            return;
-        };
-        if !confirm.trim().eq_ignore_ascii_case("y") {
-            println!("Not removed.");
-            return;
-        }
-        match self.users.remove_friend(&self.me, name) {
-            Ok(()) => println!("Removed {name} from your friends."),
-            Err(e) => println!("Could not remove: {e}."),
+            println!("Your friends:");
+            for (i, name) in friends.iter().enumerate() {
+                let posts = self.users.find_user(name).map_or(0, |u| u.wall().len());
+                println!("  {:>3}. {name}  ({posts} posts)", i + 1);
+            }
+            let Some(n) = self
+                .input
+                .choice("Pick a friend (0 to go back): ", 0..=friends.len())
+            else {
+                return;
+            };
+            if n == 0 {
+                return;
+            }
+            let name = friends.get(n - 1).expect("validated").clone();
+
+            println!("  1. View {name}'s wall");
+            println!("  2. Remove {name} as a friend");
+            println!("  3. Back");
+            match self.input.choice("Choice: ", 1..=3) {
+                Some(1) => self.view_wall(&name),
+                Some(2) => {
+                    let Some(confirm) = self.input.line(&format!("Really remove {name}? (y/N): "))
+                    else {
+                        return;
+                    };
+                    if !confirm.trim().eq_ignore_ascii_case("y") {
+                        println!("Not removed.");
+                        continue;
+                    }
+                    match self.users.remove_friend(&self.me, &name) {
+                        Ok(()) => println!("Removed {name} from your friends."),
+                        Err(e) => println!("Could not remove: {e}."),
+                    }
+                }
+                Some(3) => {}
+                None => return,
+                Some(_) => unreachable!("choice() validated the range"),
+            }
         }
     }
 

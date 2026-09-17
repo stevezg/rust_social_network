@@ -265,6 +265,46 @@ impl<T> Default for LinkedList<T> {
     }
 }
 
+// ----- standard trait impls -------------------------------------------------
+//
+// `#[derive]` can't be used on a struct of raw pointers (it would compare
+// or copy the pointers, not the elements), so these are spelled out. They
+// go through the safe iterator API, so no new `unsafe` here.
+
+impl<T: Clone> Clone for LinkedList<T> {
+    fn clone(&self) -> Self {
+        let mut out = LinkedList::new();
+        for item in self {
+            out.push_back(item.clone());
+        }
+        out
+    }
+}
+
+impl<T: PartialEq> PartialEq for LinkedList<T> {
+    fn eq(&self, other: &Self) -> bool {
+        self.len == other.len && self.iter().eq(other.iter())
+    }
+}
+
+impl<T: Eq> Eq for LinkedList<T> {}
+
+impl<T: std::fmt::Debug> std::fmt::Debug for LinkedList<T> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_list().entries(self.iter()).finish()
+    }
+}
+
+impl<T> FromIterator<T> for LinkedList<T> {
+    fn from_iter<I: IntoIterator<Item = T>>(iter: I) -> Self {
+        let mut out = LinkedList::new();
+        for item in iter {
+            out.push_back(item);
+        }
+        out
+    }
+}
+
 // ----- iterators -----------------------------------------------------------
 
 /// Shared-borrow iterator. The `PhantomData<&'a T>` ties the iterator's
@@ -414,6 +454,17 @@ mod tests {
         assert_eq!(list.remove_where(|s| s == "zzz"), None);
         list.get_mut(1).unwrap().push('!');
         assert_eq!(list.get(1).map(String::as_str), Some("c!"));
+    }
+
+    #[test]
+    fn clone_eq_debug_collect() {
+        let a: LinkedList<i32> = (1..=3).collect();
+        let b = a.clone();
+        assert_eq!(a, b);
+        assert_eq!(format!("{a:?}"), "[1, 2, 3]");
+        let mut c = b.clone();
+        c.push_back(4);
+        assert_ne!(a, c);
     }
 
     #[test]

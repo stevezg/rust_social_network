@@ -13,7 +13,7 @@ use std::iter::Peekable;
 use crate::bag::Bag;
 use crate::linked_list;
 use crate::wall::Wall;
-use crate::wall_post::{next_line, ParseError, WallPost};
+use crate::wall_post::{next_line, ParseError, PostId, WallPost};
 
 pub struct User {
     name: String,
@@ -73,19 +73,25 @@ impl User {
         &self.wall
     }
 
-    // --- wall operations -------------------------------------------------
-
-    /// Post on your own wall (nobody can post on anyone else's yet).
-    pub fn add_post(&mut self, text: impl Into<String>) {
-        let post = WallPost::new(self.name.clone(), text);
-        self.wall.add_post(post);
+    /// Direct, unchecked access to the wall. The permission rules (who may
+    /// post or delete what) live in `UserList`, which is what the UI goes
+    /// through; this is for bulk construction such as the seeder.
+    pub fn wall_mut(&mut self) -> &mut Wall {
+        &mut self.wall
     }
 
-    pub fn delete_post(&mut self, index: usize) -> Option<WallPost> {
-        self.wall.remove_post(index)
+    /// Post on your own wall.
+    pub fn add_post(&mut self, text: impl Into<String>) -> PostId {
+        let post = WallPost::new(self.name.clone(), self.name.clone(), text);
+        self.wall.add_post(post)
     }
 
-    // --- friends (one-sided primitives; see module docs) -----------------
+    // --- friends -----------------------------------------------------------
+    //
+    // These are one-sided primitives (see module docs). `UserList` composes
+    // them into symmetric operations and is what the UI should use; they are
+    // public so that bulk construction (the seeder) can wire up a graph
+    // without paying for a lookup per edge.
 
     pub fn friends(&self) -> linked_list::Iter<'_, String> {
         self.friends.iter()
@@ -99,8 +105,8 @@ impl User {
         self.friends.any(|f| f == name)
     }
 
-    /// Record `name` as a friend. Idempotent.
-    pub(crate) fn add_friend(&mut self, name: &str) {
+    /// Record `name` as a friend. Idempotent. One-sided — see above.
+    pub fn add_friend(&mut self, name: &str) {
         if !self.is_friend(name) {
             self.friends.add(name.to_string());
         }
@@ -126,7 +132,7 @@ impl User {
     }
 
     /// Record an incoming request from `name`. Idempotent.
-    pub(crate) fn add_request(&mut self, name: &str) {
+    pub fn add_request(&mut self, name: &str) {
         if !self.has_request_from(name) {
             self.pending_requests.add(name.to_string());
         }
@@ -181,7 +187,7 @@ impl User {
         let university = next_line(lines, "university")?;
         let friends = read_names(lines, "FRIENDS")?;
         let pending_requests = read_names(lines, "REQUESTS")?;
-        let wall = Wall::parse(lines)?;
+        let wall = Wall::parse(lines, name)?;
         Ok(User {
             name: name.to_string(),
             password: password.to_string(),
@@ -276,7 +282,8 @@ mod tests {
         assert_eq!(back.name(), "alice");
         assert!(back.check_password("hunter2"));
         assert!(!back.check_password("nope"));
-        assert_eq!(back.wall().post(0).unwrap().text(), "world");
+        assert_eq!(back.wall().post(2).unwrap().text(), "world");
+        assert_eq!(back.wall().post(2).unwrap().owner(), "alice");
         assert!(back.is_friend("bob") && back.is_friend("carol"));
         assert!(back.has_request_from("dave"));
         assert_eq!(back.friend_count(), 2);
@@ -304,7 +311,7 @@ mod tests {
         assert_eq!(u.name(), "alice");
         assert_eq!(u.friend_count(), 0);
         assert_eq!(u.pending_count(), 0);
-        assert_eq!(u.wall().post(0).unwrap().text(), "hello");
+        assert_eq!(u.wall().iter().next().unwrap().text(), "hello");
     }
 
     #[test]

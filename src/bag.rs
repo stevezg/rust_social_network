@@ -6,6 +6,7 @@
 
 use crate::linked_list::{self, LinkedList};
 
+#[derive(Clone, Debug)]
 pub struct Bag<T> {
     items: LinkedList<T>,
 }

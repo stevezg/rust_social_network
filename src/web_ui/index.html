@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Social Network</title>
+  <link rel="stylesheet" href="/app.css">
+</head>
+<body>
+  <div id="auth-screen" class="auth-screen">
+    <section class="auth-hero">
+      <p class="eyebrow">Campus graph</p>
+      <h1>Social Network</h1>
+      <p class="lede">Walls, friends, suggestions, and shortest paths — the same network as the CLI, now in the browser.</p>
+      <ul class="hero-points">
+        <li>Hand-written lists, hash table, and BFS under the hood</li>
+        <li>Session cookie auth, persisted to <code>users.txt</code></li>
+        <li>Seeded accounts use password <code>pw</code></li>
+      </ul>
+    </section>
+    <section class="auth-card">
+      <div class="tabs" role="tablist">
+        <button type="button" class="tab is-active" data-auth-tab="login">Log in</button>
+        <button type="button" class="tab" data-auth-tab="register">Create account</button>
+      </div>
+
+      <form id="login-form" class="stack">
+        <label>Username
+          <input name="username" autocomplete="username" required placeholder="trent.garcia">
+        </label>
+        <label>Password
+          <input name="password" type="password" autocomplete="current-password" required>
+        </label>
+        <p class="hint">Try seeded accounts like <code>trent.garcia</code>, <code>dave.grant</code>, or <code>sven.dubois</code> with password <code>pw</code>. Fresh seeds may use shorter handles such as <code>tgarcia</code>.</p>
+        <p id="login-error" class="error" hidden></p>
+        <button type="submit" class="btn primary">Log in</button>
+      </form>
+
+      <form id="register-form" class="stack" hidden>
+        <label>Username
+          <input name="username" autocomplete="username" required placeholder="letters, digits, . _ -">
+        </label>
+        <label>Display name
+          <input name="name" autocomplete="name" required>
+        </label>
+        <label>University
+          <input name="university" required>
+        </label>
+        <label>Password
+          <input name="password" type="password" autocomplete="new-password" required>
+        </label>
+        <p id="register-error" class="error" hidden></p>
+        <button type="submit" class="btn primary">Create account</button>
+      </form>
+    </section>
+  </div>
+
+  <div id="app-screen" class="app-screen" hidden>
+    <aside class="sidebar">
+      <div class="brand">
+        <span class="brand-mark">SN</span>
+        <div>
+          <strong>Social Network</strong>
+          <small id="sidebar-user">@you</small>
+        </div>
+      </div>
+      <nav class="nav">
+        <button type="button" data-view="wall" class="nav-item is-active">My wall</button>
+        <button type="button" data-view="friends" class="nav-item">Friends</button>
+        <button type="button" data-view="requests" class="nav-item">Requests <span id="request-badge" class="badge" hidden>0</span></button>
+        <button type="button" data-view="search" class="nav-item">Search</button>
+        <button type="button" data-view="suggestions" class="nav-item">People you may know</button>
+        <button type="button" data-view="degrees" class="nav-item">Degrees of separation</button>
+        <button type="button" data-view="profile" class="nav-item">Profile</button>
+      </nav>
+      <button type="button" id="logout-btn" class="btn ghost logout">Log out</button>
+    </aside>
+    <main class="main">
+      <header class="topbar">
+        <div>
+          <p class="eyebrow" id="view-kicker">Wall</p>
+          <h2 id="view-title">My wall</h2>
+        </div>
+        <div id="topbar-actions" class="topbar-actions"></div>
+      </header>
+      <section id="view" class="view"></section>
+    </main>
+  </div>
+
+  <div id="toast" class="toast" hidden></div>
+  <script src="/app.js"></script>
+</body>
+</html>

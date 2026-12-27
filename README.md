@@ -20,10 +20,31 @@ cargo --version
 ## Run it
 
 ```sh
-cd ~/Documents/Code/learning/social_network
+cd ~/Documents/Code/learning/rust_social_network
 cargo run                     # data is stored in ./users.txt
 cargo run -- path/to/other.txt   # or pick a different data file
 ```
+
+### Browser UI
+
+The same `UserList` is also served by an Axum web binary. The HTML, CSS,
+and JavaScript are compiled into the executable, so there is no Node or
+frontend build step:
+
+```sh
+cargo run --bin web                              # ./users.txt on 127.0.0.1:3000
+cargo run --bin web -- --data other.txt --port 4000
+cargo run --bin web -- path/to/other.txt         # positional data file, like the CLI
+```
+
+Open [http://127.0.0.1:3000](http://127.0.0.1:3000). Log in with a
+username and password, or create an account. The UI covers the same
+actions as the text menu: walls and comments (with both sort orders),
+search, friend requests, people you may know, degrees of separation, and
+profile edits. Changes are written back to the data file after every
+update. Sessions use an HTTP-only cookie.
+
+`--bind ADDR` is also accepted if you need a different listen address.
 
 Main menu: log in (with **username** and password), create a user, or
 quit. Once logged in you can:
@@ -76,7 +97,7 @@ cargo run --release -- big.txt                        # ~0.3 s to load
 ## Test and lint
 
 ```sh
-cargo test              # 52 unit tests (containers, SHA-1 vectors, BFS, parsing, permissions, file round-trip)
+cargo test              # 52 library unit tests, plus web/API tests for the `web` binary
 cargo clippy --all-targets
 ```
 
@@ -109,6 +130,8 @@ src/
                   suggestions; wall ops with permission checks; file I/O
   main.rs         text UI
   bin/seed.rs     data generator
+  bin/web.rs      Axum JSON API + embedded browser UI
+  web_ui/         HTML/CSS/JS served from the `web` binary
 ```
 
 Permission rules (enforced in `UserList`): you can read and write a wall
